@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Цифровой букет</title>
+    <style>
+        /* Базовый сброс стилей и настройка полноэкранного контейнера */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html, body {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background-color: #030306;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        /* Холст занимает весь экран */
+        #bouquetCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            touch-action: none; /* Предотвращаем прокрутку при касании на мобильных */
+        }
+
+        /* Контейнер для красивой надписи внизу экрана */
+        .caption-container {
+            position: absolute;
+            bottom: 4.5vh;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            z-index: 2;
+            pointer-events: none;
+            padding: 0 20px;
+        }
+
+        .caption-text {
+            display: inline-block;
+            font-size: clamp(1.2rem, 3.2vw, 2.2rem);
+            font-weight: 300;
+            letter-spacing: 0.14em;
+            color: #ffffff;
+            text-transform: none;
+            /* Неоновое многослойное свечение, гармонирующее с букетом */
+            text-shadow: 
+                0 0 8px rgba(255, 255, 255, 0.85),
+                0 0 18px rgba(255, 42, 133, 0.75),
+                0 0 34px rgba(0, 229, 255, 0.65),
+                0 0 55px rgba(176, 38, 255, 0.45);
+            animation: textPulse 4s ease-in-out infinite alternate;
+        }
+
+        /* Тонкая декоративная линия-акцент под текстом */
+        .caption-underline {
+            width: clamp(120px, 22vw, 260px);
+            height: 1px;
+            margin: 10px auto 0;
+            background: linear-gradient(90deg, transparent, #ff2a85, #00e5ff, #b026ff, transparent);
+            box-shadow: 0 0 12px rgba(0, 229, 255, 0.8);
+            opacity: 0.8;
+        }
+
+        @keyframes textPulse {
+            0% {
+                opacity: 0.88;
+                transform: translateY(0px);
+                text-shadow: 
+                    0 0 8px rgba(255, 255, 255, 0.8),
+                    0 0 16px rgba(255, 42, 133, 0.7),
+                    0 0 30px rgba(0, 229, 255, 0.6);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(-2px);
+                text-shadow: 
+                    0 0 12px rgba(255, 255, 255, 0.95),
+                    0 0 24px rgba(255, 42, 133, 0.9),
+                    0 0 42px rgba(0, 229, 255, 0.8),
+                    0 0 65px rgba(255, 196, 0, 0.4);
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="bouquetCanvas"></canvas>
+
+    <div class="caption-container">
+        <div class="caption-text">Этот цифровой букет для тебя</div>
+        <div class="caption-underline"></div>
+    </div>
+
+    <script>
+        /**
+         * ИНТЕРАКТИВНЫЙ ЦИФРОВОЙ БУКЕТ (HTML5 Canvas)
+         * Архитектура:
+         * 1. Процедурная генерация ботанической структуры букета (стебли, листья, розы, тюльпаны, герберы, веточки гипсофилы).
+         * 2. Дискретизация каждого элемента в массив цифровых частиц (Particle), хранящих локальные координаты,
+         *    высоту от основания (для расчета рычага ветра), цветовую палитру и индивидуальные параметры мерцания.
+         * 3. Физическая модель ветра на основе наложения гармоник синуса (имитация 1D шума Перлина) + отталкивание от курсора/пальца.
+         * 4. Рендеринг с поддержкой High-DPI (Retina) и оптимизированным свечением.
+         */
+
+        (function () {
+            const canvas = document.getElementById('bouquetCanvas');
+            const ctx = canvas.getContext('2d', { alpha: false });
+
+            // Состояние экрана и масштабирования
+            let width = 0;
+            let height = 0;
+            let dpr = 1;
+            let scaleFactor = 1;
+
+            // Массивы частиц
+            let bouquetParticles = []; // Основные цифры букета
+            let ambientParticles = []; // Летающая вокруг цифровая пыльца
+
+            // Состояние указателя (мышь / сенсорный экран)
+            const pointer = {
+                x: -9999,
+                y: -9999,
+                vx: 0,
+                vy: 0,
+                lastX: -9999,
+                lastY: -9999,
+                active: false
+            };
+
+            // Цветовые палитры для разных типов растений (яркие неоновые оттенки)
+            const PALETTES = {
+                stem: ['#00ff88', '#00d964', '#10b981', '#34d399', '#a3e635'],
+                leaf: ['#00ff66', '#22c55e', '#84cc16', '#10b981', '#4ade80'],
+                ribbon: ['#00e5ff', '#38bdf8', '#818cf8', '#e0f2fe'],
+                rosePink: ['#ff1e7a', '#ff4d94', '#ff0066', '#ff85b3', '#ff70a6'],
+                rosePurple: ['#b026ff', '#d946ef', '#9333ea', '#e879f9', '#c084fc'],
+                tulipOrange: ['#ff5e00', '#ff8800', '#ffaa00', '#ff3d00', '#ffcc00'],
+                tulipMagenta: ['#ff007f', '#ff2a85', '#f43f5e', '#fb7185', '#ff99cc'],
+                gerberaBlue: ['#00e5ff', '#00b8ff', '#38bdf8', '#7dd3fc', '#0284c7'],
+                gerberaGold: ['#ffd000', '#ffea00', '#ffaa00', '#fff066', '#ff9100'],
+                centerCore: ['#ffffff', '#fff700', '#ffae00', '#ff5500'],
+                babysBreath: ['#ffffff', '#e0f7fa', '#fce7f3', '#fef08a', '#a5f3fc']
+            };
+
+            // Вспомогательные математические функции
+            const rand = (min, max) => Math.random() * (max - min) + min;
+            const randInt = (min, max) => Math.floor(rand(min, max + 1));
+            const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+            // Плавный псевдо-шум Перлина (сумма некратных гармоник) для естественных порывов ветра
+            function smoothNoise(t) {
+                return (
+                    Math.sin(t * 1.0) * 0.50 +
+                    Math.sin(t * 2.13 + 1.4) * 0.25 +
+                    Math.sin(t * 3.71 + 2.8) * 0.15 +
+                    Math.sin(t * 6.17 + 0.5) * 0.10
+                );
+            }
+
+            /**
+             * Класс цифровой частицы, формирующей букет
+             */
+            class DigitParticle {
+                constructor(options) {
+                    // Базовые координаты относительно центра основания букета (в условных единицах 0..1000)
+                    this.relX = options.x;
+                    this.relY = options.y; // Отрицательные значения вверх от точки связки
+
+                    // Высота от нижней точки опоры (используется для расчета силы изгиба на ветру)
+                    // Чем выше точка, тем сильнее она отклоняется ветром
+                    this.heightFactor = options.heightFactor || 0;
+
+                    // Z-индекс для глубины (задний план / передний план)
+                    this.z = options.z || 0;
+
+                    // Цифра и параметры ее изменения
+                    this.char = randInt(0, 9).toString();
+                    this.changeRate = rand(0.004, 0.025); // Вероятность смены цифры на кадр
+
+                    // Внешний вид
+                    this.color = options.color;
+                    this.baseSize = options.size || rand(8, 13);
+                    this.baseAlpha = options.alpha || rand(0.75, 1.0);
+                    this.glow = options.glow || false;
+
+                    // Индивидуальная микро-анимация («шевеление» цифр внутри соцветия)
+                    this.phase = rand(0, Math.PI * 2);
+                    this.jitterSpeed = rand(2.5, 6.0);
+                    this.jitterRadius = options.jitterRadius || rand(1.2, 3.2);
+                    this.pulseSpeed = rand(2.0, 5.0);
+
+                    // Динамическое смещение от взаимодействия с курсором/пальцем
+                    this.pushX = 0;
+                    this.pushY = 0;
+                    this.velX = 0;
+                    this.velY = 0;
+                }
+
+                update(time, windAngle, windGust, anchorX, anchorY, scale, pointerActive, px, py) {
+                    // 1. Периодическая смена цифры (эффект живой цифровой матрицы)
+                    if (Math.random() < this.changeRate) {
+                        this.char = randInt(0, 9).toString();
+                    }
+
+                    // 2. Расчет изгиба всего букета под действием ветра
+                    // Используем нелинейную зависимость (heightFactor ^ 1.65), чтобы низ стеблей стоял жестко,
+                    // а верхние бутоны плавно и размашисто колыхались
+                    const leverage = Math.pow(Math.max(0, this.heightFactor), 1.65);
+
+                    // Локальная волна ветра (фазовый сдвиг по X и Y, чтобы ветер «пробегал» по букету)
+                    const localWave = smoothNoise(time * 1.4 - this.relX * 0.004 + this.relY * 0.002);
+                    const totalBend = (windAngle + localWave * 0.14 * windGust) * leverage;
+
+                    // Поворот координат вокруг основания стеблей + легкий горизонтальный сдвиг
+                    const bx = this.relX * scale;
+                    const by = this.relY * scale;
+
+                    const cosB = Math.cos(totalBend);
+                    const sinB = Math.sin(totalBend);
+
+                    let worldX = anchorX + (bx * cosB - by * sinB);
+                    let worldY = anchorY + (bx * sinB + by * cosB);
+
+                    // 3. Внутреннее «шевеление» каждой отдельной цифры (вибрация по микро-орбите)
+                    const jAngle = time * this.jitterSpeed + this.phase;
+                    const jDist = this.jitterRadius * scale * (0.7 + 0.5 * windGust);
+                    worldX += Math.cos(jAngle) * jDist;
+                    worldY += Math.sin(jAngle * 1.3) * jDist;
+
+                    // 4. Интерактивное взаимодействие с курсором / пальцем (мягкое отталкивание и упругий возврат)
+                    if (pointerActive) {
+                        const dx = (worldX + this.pushX) - px;
+                        const dy = (worldY + this.pushY) - py;
+                        const distSq = dx * dx + dy * dy;
+                        const interactRadius = 115 * scale;
+
+                        if (distSq < interactRadius * interactRadius && distSq > 0.1) {
+                            const dist = Math.sqrt(distSq);
+                            const force = (1 - dist / interactRadius) * 4.5 * scale;
+                            this.velX += (dx / dist) * force;
+                            this.velY += (dy / dist) * force;
+                        }
+                    }
+
+                    // Пружинящий возврат частицы на свое место в цветке
+                    const springK = 0.08;
+                    const damping = 0.82;
+                    this.velX += -this.pushX * springK;
+                    this.velY += -this.pushY * springK;
+                    this.velX *= damping;
+                    this.velY *= damping;
+                    this.pushX += this.velX;
+                    this.pushY += this.velY;
+
+                    this.screenX = worldX + this.pushX;
+                    this.screenY = worldY + this.pushY;
+
+                    // 5. Пульсация размера и яркости
+                    const pulse = Math.sin(time * this.pulseSpeed + this.phase);
+                    this.currentSize = Math.max(6, this.baseSize * scale * (1 + pulse * 0.16));
+                    this.currentAlpha = Math.min(1, Math.max(0.25, this.baseAlpha + pulse * 0.2));
+                }
+            }
+
+            /**
+             * Класс летающей вокруг цифровой пыльцы (создает атмосферу глубины и магии)
+             */
+            class AmbientDigit {
+                constructor() {
+                    this.reset(true);
+                }
+
+                reset(initial = false) {
+                    this.x = rand(0, width || window.innerWidth);
+                    this.y = initial ? rand(0, height || window.innerHeight) : (height || window.innerHeight) + 20;
+                    this.char = randInt(0, 9).toString();
+                    this.size = rand(9, 15);
+                    this.speedY = rand(-0.35, -1.1);
+                    this.speedX = rand(-0.3, 0.3);
+                    this.phase = rand(0, Math.PI * 2);
+                    this.alpha = rand(0.15, 0.55);
+                    this.color = pick([
+                        '#ff2a85', '#00e5ff', '#b026ff', '#ffd000', '#00ff88', '#ff6b00'
+                    ]);
+                }
+
+                update(time, windAngle) {
+                    if (Math.random() < 0.015) {
+                        this.char = randInt(0, 9).toString();
+                    }
+                    this.y += this.speedY;
+                    this.x += this.speedX + Math.sin(time * 1.5 + this.phase) * 0.4 + windAngle * 2.2;
+
+                    if (this.y < -30 || this.x < -30 || this.x > width + 30) {
+                        this.reset(false);
+                    }
+                }
+            }
+
+            /**
+             * ПРОЦЕДУРНАЯ ГЕНЕРАЦИЯ БУКЕТНОЙ КОМПОЗИЦИИ
+             * Все координаты задаются в нормализованном пространстве букета:
+             * (0, 0) — точка перевязки стеблей (нижняя треть экрана).
+             * Верх букета уходит в отрицательные Y (до -560).
+             */
+            function buildBouquet() {
+                bouquetParticles = [];
+
+                // Вспомогательная функция для расчета коэффициента высоты (0 внизу -> 1 на макушке)
+                const getHeightFactor = (y) => {
+                    // Нижняя точка стеблей y = +130, верхняя точка цветов y = -560
+                    return Math.max(0, Math.min(1, (130 - y) / 690));
+                };
+
+                // 1. Генерация изогнутого стебля (кривая Безье)
+                function addStem(startX, startY, ctrlX, ctrlY, endX, endY, thickness = 2) {
+                    const steps = 42;
+                    for (let i = 0; i <= steps; i++) {
+                        const t = i / steps;
+                        const invT = 1 - t;
+                        const x = invT * invT * startX + 2 * invT * t * ctrlX + t * t * endX;
+                        const y = invT * invT * startY + 2 * invT * t * ctrlY + t * t * endY;
+
+                        for (let w = 0; w < thickness; w++) {
+                            const offset = (w - (thickness - 1) / 2) * 4.5;
+                            bouquetParticles.push(new DigitParticle({
+                                x: x + offset + rand(-1.5, 1.5),
+                                y: y + rand(-1.5, 1.5),
+                                heightFactor: getHeightFactor(y),
+                                z: -2,
+                                color: pick(PALETTES.stem),
+                                size: rand(8.5, 11.5),
+                                alpha: rand(0.7, 0.95),
+                                jitterRadius: 1.3
+                            }));
+                        }
+                    }
+                }
+
+                // 2. Генерация резного листа
+                function addLeaf(baseX, baseY, angle, length, maxWidth, z = -1) {
+                    const rows = 14;
+                    const cosA = Math.cos(angle);
+                    const sinA = Math.sin(angle);
+
+                    for (let i = 1; i <= rows; i++) {
+                        const t = i / rows;
+                        // Профиль листа (расширяется к середине и сужается к кончику)
+                        const profile = Math.sin(t * Math.PI) * maxWidth;
+                        const cols = Math.max(1, Math.round(profile / 6.5));
+
+                        for (let c = -cols; c <= cols; c++) {
+                            const localX = t * length;
+                            const localY = (c / Math.max(1, cols)) * profile;
+
+                            // Легкий естественный изгиб листа
+                            const bendY = localY + Math.pow(t, 2) * 14;
+
+                            const wx = baseX + (localX * cosA - bendY * sinA);
+                            const wy = baseY + (localX * sinA + bendY * cosA);
+
+                            const isEdge = Math.abs(c) === cols;
+                            bouquetParticles.push(new DigitParticle({
+                                x: wx + rand(-1.5, 1.5),
+                                y: wy + rand(-1.5, 1.5),
+                                heightFactor: getHeightFactor(wy),
+                                z: z,
+                                color: pick(PALETTES.leaf),
+                                size: isEdge ? rand(8, 10) : rand(9.5, 12.5),
+                                alpha: isEdge ? 0.95 : 0.75,
+                                glow: isEdge,
+                                jitterRadius: 2.0
+                            }));
+                        }
+                    }
+                }
+
+                // 3. Генерация пышной спиральной РОЗЫ (филлотаксис + концентрические лепестки)
+                function addRose(cx, cy, radius, palette, z = 2) {
+                    const rings = 7;
+                    for (let r = 0; r <= rings; r++) {
+                        const ratio = r / rings;
+                        const currentR = ratio * radius;
+                        const count = r === 0 ? 3 : Math.floor(6 + r * 5.5);
+
+                        for (let i = 0; i < count; i++) {
+                            // Спиральное закручивание лепестков розы
+                            const baseAngle = (i / count) * Math.PI * 2 + r * 0.55;
+                            // Волнистость края лепестка
+                            const petalWave = 1 + 0.16 * Math.sin(baseAngle * 3 + r * 1.2);
+                            const px = cx + Math.cos(baseAngle) * currentR * petalWave;
+                            const py = cy + Math.sin(baseAngle) * currentR * petalWave * 0.88; // легкая перспектива
+
+                            const isOuter = r >= rings - 1;
+                            bouquetParticles.push(new DigitParticle({
+                                x: px + rand(-1.5, 1.5),
+                                y: py + rand(-1.5, 1.5),
+                                heightFactor: getHeightFactor(py),
+                                z: z + ratio * 0.5,
+                                color: r === 0 ? '#ffffff' : pick(palette),
+                                size: isOuter ? rand(10.5, 14) : rand(8.5, 11.5),
+                                alpha: isOuter ? 1.0 : rand(0.8, 0.95),
+                                glow: isOuter || r === 0,
+                                jitterRadius: 2.4
+                            }));
+                        }
+                    }
+                }
+
+                // 4. Генерация изящного ТЮЛЬПАНА (чашевидный бокал с тремя острыми лепестками)
+                function addTulip(cx, cy, widthTulip, heightTulip, tiltAngle, palette, z = 1) {
+                    const cosT = Math.cos(tiltAngle);
+                    const sinT = Math.sin(tiltAngle);
+
+                    const transform = (lx, ly) => ({
+                        x: cx + (lx * cosT - ly * sinT),
+                        y: cy + (lx * sinT + ly * cosT)
+                    });
+
+                    // Рисуем 3 перекрывающихся лепестка (левый, правый, центральный передний)
+                    const petals = [
+                        { offsetX: -widthTulip * 0.28, scaleW: 0.65, scaleH: 0.94, rot: -0.18, layer: 0 },
+                        { offsetX: widthTulip * 0.28, scaleW: 0.65, scaleH: 0.94, rot: 0.18, layer: 0 },
+                        { offsetX: 0, scaleW: 0.78, scaleH: 1.0, rot: 0, layer: 0.4 }
+                    ];
+
+                    petals.forEach(p => {
+                        const rows = 13;
+                        for (let r = 0; r <= rows; r++) {
+                            const v = r / rows; // 0 (дно бутона) -> 1 (вершина лепестка)
+                            // Форма чаши тюльпана: широкая внизу/середине и заостренная кверху
+                            const wProfile = Math.sin(Math.pow(v, 0.7) * Math.PI) * (widthTulip * 0.5 * p.scaleW);
+                            const cols = Math.max(1, Math.round(wProfile / 5.5));
+
+                            for (let c = -cols; c <= cols; c++) {
+                                const u = c / Math.max(1, cols);
+                                let lx = u * wProfile;
+                                let ly = -v * heightTulip * p.scaleH;
+
+                                // Локальный поворот лепестка
+                                const rx = lx * Math.cos(p.rot) - ly * Math.sin(p.rot) + p.offsetX;
+                                const ry = lx * Math.sin(p.rot) + ly * Math.cos(p.rot);
+
+                                const worldPt = transform(rx, ry);
+                                const isTip = v > 0.8 || Math.abs(c) === cols;
+
+                                bouquetParticles.push(new DigitParticle({
+                                    x: worldPt.x + rand(-1.2, 1.2),
+                                    y: worldPt.y + rand(-1.2, 1.2),
+                                    heightFactor: getHeightFactor(worldPt.y),
+                                    z: z + p.layer,
+                                    color: pick(palette),
+                                    size: isTip ? rand(10, 13) : rand(8.5, 11),
+                                    alpha: isTip ? 1.0 : 0.82,
+                                    glow: isTip,
+                                    jitterRadius: 2.1
+                                }));
+                            }
+                        }
+                    });
+                }
+
+                // 5. Генерация яркой ГЕРБЕРЫ / РОМАШКИ (лучистые лепестки + контрастная сердцевина)
+                function addGerbera(cx, cy, radius, petalPalette, z = 1.5) {
+                    const petalCount = 18;
+                    const innerR = radius * 0.28;
+
+                    // Лепестки по кругу
+                    for (let p = 0; p < petalCount; p++) {
+                        const angle = (p / petalCount) * Math.PI * 2;
+                        const cosA = Math.cos(angle);
+                        const sinA = Math.sin(angle);
+
+                        const steps = 8;
+                        for (let s = 1; s <= steps; s++) {
+                            const t = s / steps;
+                            const dist = innerR + t * (radius - innerR);
+                            // Ширина лепестка
+                            const spread = Math.sin(t * Math.PI) * 5.5;
+
+                            for (let side = -1; side <= 1; side += 2) {
+                                const px = cx + cosA * dist - sinA * (side * spread * 0.5);
+                                const py = cy + sinA * dist + cosA * (side * spread * 0.5);
+
+                                bouquetParticles.push(new DigitParticle({
+                                    x: px + rand(-1, 1),
+                                    y: py + rand(-1, 1),
+                                    heightFactor: getHeightFactor(py),
+                                    z: z,
+                                    color: pick(petalPalette),
+                                    size: t > 0.75 ? rand(10, 13) : rand(8.5, 11),
+                                    alpha: t > 0.75 ? 1.0 : 0.85,
+                                    glow: t > 0.8,
+                                    jitterRadius: 2.5
+                                }));
+                            }
+                        }
+                    }
+
+                    // Светящаяся сердцевина (тычинки)
+                    const coreCount = 26;
+                    for (let c = 0; c < coreCount; c++) {
+                        const r = Math.sqrt(Math.random()) * innerR * 0.95;
+                        const theta = rand(0, Math.PI * 2);
+                        const px = cx + Math.cos(theta) * r;
+                        const py = cy + Math.sin(theta) * r;
+
+                        bouquetParticles.push(new DigitParticle({
+                            x: px,
+                            y: py,
+                            heightFactor: getHeightFactor(py),
+                            z: z + 0.5,
+                            color: pick(PALETTES.centerCore),
+                            size: rand(8, 11),
+                            alpha: 1.0,
+                            glow: true,
+                            jitterRadius: 1.6
+                        }));
+                    }
+                }
+
+                // 6. Декоративная веточка гипсофилы (мелкие искрящиеся соцветия-звездочки)
+                function addBabysBreathBranch(startX, startY, endX, endY) {
+                    addStem(startX, startY, (startX + endX) * 0.5 + rand(-25, 25), (startY + endY) * 0.5, endX, endY, 1);
+
+                    // Несколько воздушных соцветий на концах веточки
+                    const clusters = 5;
+                    for (let c = 0; c < clusters; c++) {
+                        const t = 0.55 + (c / clusters) * 0.48;
+                        const bx = startX + (endX - startX) * t + rand(-28, 28);
+                        const by = startY + (endY - startY) * t + rand(-25, 20);
+
+                        for (let dot = 0; dot < 7; dot++) {
+                            const angle = rand(0, Math.PI * 2);
+                            const dist = rand(0, 14);
+                            const px = bx + Math.cos(angle) * dist;
+                            const py = by + Math.sin(angle) * dist;
+
+                            bouquetParticles.push(new DigitParticle({
+                                x: px,
+                                y: py,
+                                heightFactor: getHeightFactor(py),
+                                z: 2.5,
+                                color: pick(PALETTES.babysBreath),
+                                size: rand(8, 11.5),
+                                alpha: rand(0.85, 1.0),
+                                glow: true,
+                                jitterRadius: 3.4
+                            }));
+                        }
+                    }
+                }
+
+                // =========================================================
+                // СБОРКА КОМПОЗИЦИИ БУКЕТА
+                // =========================================================
+
+                // Список главных цветов с координатами бутонов
+                const flowers = [
+                    // Центральная и верхняя группа
+                    { type: 'rose', x: 0, y: -330, size: 68, palette: PALETTES.rosePink, z: 3 },
+                    { type: 'tulip', x: -55, y: -410, w: 68, h: 105, tilt: -0.22, palette: PALETTES.tulipOrange, z: 2 },
+                    { type: 'tulip', x: 65, y: -400, w: 68, h: 105, tilt: 0.24, palette: PALETTES.tulipMagenta, z: 2 },
+                    { type: 'gerbera', x: 0, y: -465, size: 66, palette: PALETTES.gerberaBlue, z: 1.5 },
+
+                    // Средний ярус (левый и правый фланги)
+                    { type: 'gerbera', x: -125, y: -315, size: 64, palette: PALETTES.gerberaGold, z: 2.2 },
+                    { type: 'rose', x: 120, y: -305, size: 62, palette: PALETTES.rosePurple, z: 2.5 },
+                    { type: 'rose', x: -85, y: -215, size: 58, palette: PALETTES.rosePurple, z: 3.2 },
+                    { type: 'gerbera', x: 85, y: -210, size: 58, palette: PALETTES.gerberaBlue, z: 3.2 },
+
+                    // Внешние боковые бутоны
+                    { type: 'tulip', x: -185, y: -235, w: 60, h: 92, tilt: -0.52, palette: PALETTES.tulipMagenta, z: 1.5 },
+                    { type: 'tulip', x: 185, y: -230, w: 60, h: 92, tilt: 0.52, palette: PALETTES.tulipOrange, z: 1.5 },
+                    { type: 'rose', x: 0, y: -185, size: 56, palette: PALETTES.rosePink, z: 3.6 }
+                ];
+
+                // 1. Строим стебли от основания (y = +120) через точку перевязки (y = 0) к каждому цветку
+                flowers.forEach((f, idx) => {
+                    const bottomSpread = (f.x * -0.22) + rand(-8, 8);
+                    const ctrlX = f.x * 0.35;
+                    const ctrlY = f.y * 0.5;
+                    addStem(bottomSpread, 125, ctrlX, ctrlY, f.x, f.y, 2);
+                });
+
+                // 2. Добавляем декоративные веточки гипсофилы для объема и воздушности
+                addBabysBreathBranch(-5, 10, -165, -395);
+                addBabysBreathBranch(5, 10, 165, -390);
+                addBabysBreathBranch(0, 0, -225, -295);
+                addBabysBreathBranch(0, 0, 225, -290);
+                addBabysBreathBranch(0, 0, -45, -510);
+                addBabysBreathBranch(0, 0, 55, -505);
+
+                // 3. Добавляем пышную зелень (листья по краям и в центре букета)
+                addLeaf(-25, -60, -2.55, 155, 34, -1);
+                addLeaf(25, -60, -0.58, 155, 34, -1);
+                addLeaf(-45, -120, -2.75, 175, 36, -1.5);
+                addLeaf(45, -120, -0.38, 175, 36, -1.5);
+                addLeaf(-15, -150, -2.15, 140, 28, 0.5);
+                addLeaf(15, -150, -0.98, 140, 28, 0.5);
+                addLeaf(-35, -35, -2.95, 130, 26, 1);
+                addLeaf(35, -35, -0.18, 130, 26, 1);
+
+                // 4. Добавляем светящуюся цифровую ленту-перевязку в точке сбора стеблей (y = 0)
+                for (let row = -2; row <= 2; row++) {
+                    for (let col = -9; col <= 9; col++) {
+                        const rx = col * 4.2;
+                        const ry = row * 4.5 + Math.sin(col * 0.3) * 2;
+                        bouquetParticles.push(new DigitParticle({
+                            x: rx,
+                            y: ry,
+                            heightFactor: getHeightFactor(ry),
+                            z: 4,
+                            color: pick(PALETTES.ribbon),
+                            size: rand(9, 12),
+                            alpha: 0.95,
+                            glow: true,
+                            jitterRadius: 1.0
+                        }));
+                    }
+                }
+                // Свободные концы ленты
+                addStem(-12, 8, -38, 55, -55, 105, 2);
+                addStem(12, 8, 38, 55, 55, 105, 2);
+
+                // 5. Строим сами цветы
+                flowers.forEach(f => {
+                    if (f.type === 'rose') {
+                        addRose(f.x, f.y, f.size, f.palette, f.z);
+                    } else if (f.type === 'tulip') {
+                        addTulip(f.x, f.y, f.w, f.h, f.tilt, f.palette, f.z);
+                    } else if (f.type === 'gerbera') {
+                        addGerbera(f.x, f.y, f.size, f.palette, f.z);
+                    }
+                });
+
+                // Сортируем частицы по глубине Z, чтобы передние лепестки перекрывали задние
+                bouquetParticles.sort((a, b) => a.z - b.z);
+            }
+
+            /**
+             * Настройка размеров холста под Retina / High-DPI экраны и адаптация масштаба букета
+             */
+            function resize() {
+                width = window.innerWidth;
+                height = window.innerHeight;
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+                canvas.width = width * dpr;
+                canvas.height = height * dpr;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                // Вычисляем оптимальный масштаб букета так, чтобы он идеально помещался
+                // и на вертикальном экране смартфона, и на широком мониторе ПК
+                const availableHeight = height * 0.78;
+                const availableWidth = width * 0.88;
+                const scaleByH = availableHeight / 680;
+                const scaleByW = availableWidth / 520;
+                scaleFactor = Math.min(scaleByH, scaleByW);
+
+                // Пересоздаем фоновую пыльцу под новые размеры
+                if (ambientParticles.length === 0) {
+                    const dustCount = width < 600 ? 45 : 75;
+                    for (let i = 0; i < dustCount; i++) {
+                        ambientParticles.push(new AmbientDigit());
+                    }
+                }
+            }
+
+            /**
+             * Обработчики событий мыши и касаний для интерактивного взаимодействия
+             */
+            function updatePointer(x, y) {
+                if (pointer.lastX !== -9999) {
+                    pointer.vx = x - pointer.lastX;
+                    pointer.vy = y - pointer.lastY;
+                }
+                pointer.x = x;
+                pointer.y = y;
+                pointer.lastX = x;
+                pointer.lastY = y;
+                pointer.active = true;
+            }
+
+            window.addEventListener('mousemove', (e) => {
+                updatePointer(e.clientX, e.clientY);
+            }, { passive: true });
+
+            window.addEventListener('mouseleave', () => {
+                pointer.active = false;
+                pointer.lastX = -9999;
+            });
+
+            window.addEventListener('touchstart', (e) => {
+                if (e.touches.length > 0) {
+                    const t = e.touches[0];
+                    pointer.lastX = t.clientX;
+                    pointer.lastY = t.clientY;
+                    updatePointer(t.clientX, t.clientY);
+                }
+            }, { passive: true });
+
+            window.addEventListener('touchmove', (e) => {
+                if (e.touches.length > 0) {
+                    const t = e.touches[0];
+                    updatePointer(t.clientX, t.clientY);
+                }
+            }, { passive: true });
+
+            window.addEventListener('touchend', () => {
+                pointer.active = false;
+                pointer.lastX = -9999;
+            });
+
+            window.addEventListener('resize', resize);
+
+            /**
+             * ГЛАВНЫЙ ЦИКЛ АНИМАЦИИ И ОТРИСОВКИ
+             */
+            let startTime = performance.now();
+
+            function render(now) {
+                const time = (now - startTime) * 0.001;
+
+                // 1. Очистка экрана глубоким черным фоном с едва заметным радиальным ореолом в центре
+                ctx.fillStyle = '#030306';
+                ctx.fillRect(0, 0, width, height);
+
+                const anchorX = width * 0.5;
+                // Точка перевязки стеблей располагается в нижней трети экрана
+                const anchorY = height * 0.72;
+
+                // Мягкая фоновая подсветка за букетом для создания глубины
+                const bgGlow = ctx.createRadialGradient(
+                    anchorX, anchorY - 240 * scaleFactor, 10,
+                    anchorX, anchorY - 240 * scaleFactor, 340 * scaleFactor
+                );
+                bgGlow.addColorStop(0, 'rgba(176, 38, 255, 0.10)');
+                bgGlow.addColorStop(0.5, 'rgba(0, 229, 255, 0.05)');
+                bgGlow.addColorStop(1, 'rgba(3, 3, 6, 0)');
+                ctx.fillStyle = bgGlow;
+                ctx.fillRect(0, 0, width, height);
+
+                // 2. Расчет глобального ветра (плавные порывы + легкое влияние движения мыши)
+                const baseWind = smoothNoise(time * 0.65) * 0.14;
+                const gust = 0.7 + 0.5 * Math.sin(time * 0.45);
+                const pointerWind = pointer.active ? Math.max(-0.15, Math.min(0.15, pointer.vx * 0.003)) : 0;
+                pointer.vx *= 0.9; // затухание инерции курсора
+                const windAngle = baseWind + pointerWind;
+
+                // Настройки шрифта для рендеринга цифр
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                // 3. Отрисовка фоновой летающей пыльцы-цифр
+                ctx.shadowBlur = 0;
+                for (let i = 0; i < ambientParticles.length; i++) {
+                    const ap = ambientParticles[i];
+                    ap.update(time, windAngle);
+
+                    ctx.globalAlpha = ap.alpha;
+                    ctx.fillStyle = ap.color;
+                    ctx.font = `600 ${Math.round(ap.size * Math.max(0.8, scaleFactor))}px monospace`;
+                    ctx.fillText(ap.char, ap.x, ap.y);
+                }
+
+                // 4. Обновление и отрисовка цифрового букета
+                // Группируем настройки shadowBlur для максимальной плавности FPS на мобильных устройствах
+                let currentGlowState = false;
+
+                for (let i = 0; i < bouquetParticles.length; i++) {
+                    const p = bouquetParticles[i];
+                    p.update(
+                        time,
+                        windAngle,
+                        gust,
+                        anchorX,
+                        anchorY,
+                        scaleFactor,
+                        pointer.active,
+                        pointer.x,
+                        pointer.y
+                    );
+
+                    // Включаем неоновое свечение только для акцентных цифр (края лепестков, сердцевины)
+                    if (p.glow !== currentGlowState) {
+                        currentGlowState = p.glow;
+                        if (currentGlowState) {
+                            ctx.shadowBlur = 10;
+                        } else {
+                            ctx.shadowBlur = 0;
+                        }
+                    }
+
+                    if (currentGlowState) {
+                        ctx.shadowColor = p.color;
+                    }
+
+                    ctx.globalAlpha = p.currentAlpha;
+                    ctx.fillStyle = p.color;
+                    ctx.font = `700 ${Math.round(p.currentSize)}px "Courier New", Courier, monospace`;
+                    ctx.fillText(p.char, p.screenX, p.screenY);
+                }
+
+                // Сбрасываем параметры контекста перед следующим кадром
+                ctx.shadowBlur = 0;
+                ctx.globalAlpha = 1;
+
+                requestAnimationFrame(render);
+            }
+
+            // Инициализация приложения при загрузке страницы
+            window.addEventListener('load', () => {
+                resize();
+                buildBouquet();
+                requestAnimationFrame(render);
+            });
+        })();
+    </script>
+</body>
+</html>
